@@ -31,8 +31,6 @@ def parse_product(data: dict, partial: bool = False) -> dict:
         out["tags"] = [t.lower() for t in get_str_list(data, "tags", max_items=15, max_len=40)]
     if want("images"):
         out["images"] = get_str_list(data, "images", max_items=8, max_len=500)
-    if want("city"):
-        out["city"] = get_str(data, "city", required=False, max_len=100, default="")
     if want("delivery_available"):
         out["delivery_available"] = get_bool(data, "delivery_available", True)
     if want("pickup_available"):
@@ -44,6 +42,12 @@ def parse_product(data: dict, partial: bool = False) -> dict:
     if want("is_active"):
         out["is_active"] = get_bool(data, "is_active", True)
     return out
+
+
+def _default_pickup(product: dict) -> None:
+    """Pickup happens at the store unless an address is given."""
+    if product.get("pickup_available") and not product.get("pickup_address"):
+        product["pickup_address"] = current_app.config["STORE_ADDRESS"]
 
 
 def _check_fulfillment(product: dict) -> None:
@@ -67,12 +71,13 @@ def create_product():
     """Create a product listing."""
     product = parse_product(json_body())
     product.setdefault("is_active", True)
+    _default_pickup(product)
     _check_fulfillment(product)
     now = utcnow()
-    product.update(seller_id=g.user["_id"], seller_name=g.user.get("shop_name", g.user["name"]),
+    # Every admin sells for the one configured store.
+    product.update(seller_id=g.user["_id"], seller_name=current_app.config["STORE_NAME"],
+                   city=current_app.config["STORE_CITY"],
                    rating_avg=0.0, rating_count=0, sold_count=0, created_at=now, updated_at=now)
-    if not product.get("city"):
-        product["city"] = g.user.get("city", "")
     product["_id"] = get_db().products.insert_one(product).inserted_id
     return jsonify(product=serialize(product)), 201
 
@@ -99,7 +104,11 @@ def update_product(product_id):
     updates = parse_product(json_body(), partial=True)
     if not updates:
         raise ApiError("Nothing to update")
-    _check_fulfillment({**product, **updates})
+    merged = {**product, **updates}
+    _default_pickup(merged)
+    if merged.get("pickup_address") != product.get("pickup_address"):
+        updates["pickup_address"] = merged["pickup_address"]
+    _check_fulfillment(merged)
     updates["updated_at"] = utcnow()
     db = get_db()
     db.products.update_one({"_id": product["_id"]}, {"$set": updates})

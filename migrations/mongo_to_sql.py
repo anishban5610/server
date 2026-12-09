@@ -37,9 +37,10 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     legacy_mongo_id: Mapped[str] = mapped_column(String(24), unique=True)
     name: Mapped[str] = mapped_column(String(100))
-    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(254), unique=True, index=True)
+    username: Mapped[str | None] = mapped_column(String(30), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
-    role: Mapped[str] = mapped_column(String(10), index=True)  # buyer | seller
+    role: Mapped[str] = mapped_column(String(10), index=True)  # buyer | admin
     phone: Mapped[str] = mapped_column(String(20), default="")
     city: Mapped[str] = mapped_column(String(100), default="")
     shop_name: Mapped[str | None] = mapped_column(String(100))
@@ -181,7 +182,7 @@ def migrate(mongo_db, sql_url: str, dry_run: bool = False, engine=None) -> dict[
 
     with Session(engine) as s:
         for u in mongo_db.users.find():
-            row = User(legacy_mongo_id=str(u["_id"]), name=u["name"], email=u["email"],
+            row = User(legacy_mongo_id=str(u["_id"]), name=u["name"], email=u.get("email"), username=u.get("username"),
                        password_hash=u["password_hash"], role=u["role"], phone=u.get("phone", ""),
                        city=u.get("city", ""), shop_name=u.get("shop_name"),
                        shop_description=u.get("shop_description"), default_address=_json(u.get("default_address")),

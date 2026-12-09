@@ -28,9 +28,23 @@ def get_db():
     return current_app.extensions["mongo_db"]
 
 
+def _ensure_index(collection, key, **options) -> None:
+    """Create an index, replacing an older one that has different options."""
+    from pymongo.errors import OperationFailure
+
+    try:
+        collection.create_index(key, **options)
+    except OperationFailure as err:
+        if err.code not in (85, 86):  # IndexOptionsConflict / IndexKeySpecsConflict
+            raise
+        collection.drop_index(f"{key}_1")
+        collection.create_index(key, **options)
+
+
 def ensure_indexes(db) -> None:
     """Create indexes (idempotent)."""
-    db.users.create_index("email", unique=True)
+    _ensure_index(db.users, "email", unique=True, sparse=True)
+    _ensure_index(db.users, "username", unique=True, sparse=True)
     db.products.create_index([("seller_id", 1)])
     db.products.create_index([("category", 1)])
     db.products.create_index([("price", 1)])

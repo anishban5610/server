@@ -1,8 +1,10 @@
 """Account routes: register, login, profile. Mounted at ``/api/auth``."""
 import hmac
 import re
+import secrets
 
 from flask import Blueprint, current_app, g, jsonify, request
+from pymongo.errors import DuplicateKeyError
 
 from ..auth import create_token, hash_password, login_required, login_throttle, verify_password
 from ..db import get_db
@@ -46,52 +48,121 @@ def _check_admin_pin(pin) -> None:
     login_throttle.reset(key)
 
 
+USERNAME_RE = re.compile(r"^[a-z][a-z0-9_.]{2,29}$")
+PHONE_RE = re.compile(r"^\+?\d{7,15}$")
+
+
+def _username(data: dict, required: bool) -> str | None:
+    value = get_str(data, "username", required=required, max_len=30)
+    if value is None:
+        return None
+    value = value.lower()
+    if not USERNAME_RE.match(value):
+        raise ApiError("Username must be 3-30 characters: start with a letter, then letters, digits, '_' or '.'")
+    return value
+
+
+def _phone(data: dict, required: bool = False) -> str | None:
+    value = get_str(data, "phone", required=required, max_len=25)
+    if value is None:
+        return None
+    value = re.sub(r"[\s\-()]", "", value)
+    if not PHONE_RE.match(value):
+        raise ApiError("Enter a valid phone number (7-15 digits, optional leading +)")
+    return value
+
+
+def _ensure_unique(db, field: str, value, exclude_id=None) -> None:
+    query: dict = {field: value}
+    if exclude_id is not None:
+        query["_id"] = {"$ne": exclude_id}
+    if db.users.find_one(query):
+        raise ApiError(f"An account with this {field} already exists", 409)
+
+
+def _generate_username(db, name: str) -> str:
+    """Build a unique username from a full name, e.g. 'Anish Banerjee' -> 'anish.banerjee4821'."""
+    base = re.sub(r"[^a-z0-9]+", ".", name.lower()).strip(".")[:20].strip(".")
+    if not base or not base[0].isalpha():
+        base = "user." + base if base else "user"
+    for _ in range(20):
+        candidate = f"{base}{secrets.randbelow(9000) + 1000}"
+        if not db.users.find_one({"username": candidate}):
+            return candidate
+    return f"{base}{secrets.token_hex(4)}"
+
+
 @bp.post("/register")
 def register():
     """Create a buyer or admin account and return ``{token, user}``.
 
-    Admin accounts additionally require the secret ``admin_pin`` (config ``ADMIN_PIN``).
+    * buyer: name, email, password; username optional (generated from the name if omitted).
+    * admin: name, username, password, ``admin_pin`` and at least one of email / phone.
+      Admins always belong to the single configured store.
     """
     data = json_body()
-    email = get_str(data, "email", max_len=254).lower()
-    if not EMAIL_RE.match(email):
-        raise ApiError("Invalid email address")
     role = data.get("role", "buyer")
     if role not in ROLES:
         raise ApiError("'role' must be 'buyer' or 'admin'")
     if role == "admin":
         _check_admin_pin(data.get("admin_pin"))
+
+    name = get_str(data, "name", max_len=100)
+    email = get_str(data, "email", required=role == "buyer", max_len=254)
+    if email is not None:
+        email = email.lower()
+        if not EMAIL_RE.match(email):
+            raise ApiError("Invalid email address")
+    phone = _phone(data)
+    if role == "admin" and not (email or phone):
+        raise ApiError("Enter an email or a phone number")
+    username = _username(data, required=role == "admin")
+
+    db = get_db()
+    if username is None:
+        username = _generate_username(db, name)
     user = {
-        "name": get_str(data, "name", max_len=100),
-        "email": email,
+        "name": name,
+        "username": username,
         "password_hash": hash_password(_check_password_strength(data.get("password"))),
         "role": role,
-        "phone": get_str(data, "phone", required=False, min_len=7, max_len=20, default=""),
-        "city": get_str(data, "city", required=False, max_len=100, default=""),
         "is_active": True,
         "created_at": utcnow(),
     }
-    if role == "admin":
-        user["shop_name"] = get_str(data, "shop_name", min_len=2, max_len=100)
-        user["shop_description"] = get_str(data, "shop_description", required=False, max_len=1000, default="")
-    db = get_db()
-    if db.users.find_one({"email": email}):
-        raise ApiError("An account with this email already exists", 409)
-    user["_id"] = db.users.insert_one(user).inserted_id
+    if email:
+        user["email"] = email
+    if phone:
+        user["phone"] = phone
+    if role == "buyer":
+        user["city"] = get_str(data, "city", required=False, max_len=100, default="")
+    else:
+        user["shop_name"] = current_app.config["STORE_NAME"]
+    for field, value in (("username", username), ("email", email), ("phone", phone)):
+        if value:
+            _ensure_unique(db, field, value)
+    try:
+        user["_id"] = db.users.insert_one(user).inserted_id
+    except DuplicateKeyError:
+        raise ApiError("An account with this email or username already exists", 409)
     return jsonify(token=create_token(user), user=serialize(user)), 201
 
 
 @bp.post("/login")
 def login():
-    """Exchange email + password for ``{token, user}``."""
+    """Exchange email / username / phone + password for ``{token, user}``."""
     data = json_body()
-    email = get_str(data, "email").lower()
-    key = f"{email}|{request.remote_addr}"
+    ident = get_str(data, "identifier", required=False, max_len=254) or get_str(data, "email", max_len=254)
+    ident = ident.lower()
+    key = f"{ident}|{request.remote_addr}"
     login_throttle.check(key)
-    user = get_db().users.find_one({"email": email, "is_active": True})
+    phone = re.sub(r"[\s\-()]", "", ident)
+    conditions = [{"email": ident}, {"username": ident}]
+    if PHONE_RE.match(phone):
+        conditions.append({"phone": phone})
+    user = get_db().users.find_one({"$or": conditions, "is_active": True})
     if not user or not verify_password(user["password_hash"], str(data.get("password", ""))):
         login_throttle.fail(key)
-        raise ApiError("Invalid email or password", 401)
+        raise ApiError("Invalid credentials", 401)
     login_throttle.reset(key)
     return jsonify(token=create_token(user), user=serialize(user))
 
@@ -106,28 +177,27 @@ def me():
 @bp.patch("/me")
 @login_required
 def update_me():
-    """Update profile fields: name, phone, city, default_address, shop_* (sellers)."""
+    """Update profile fields: name, phone, city (buyers), default_address."""
     data = json_body()
     updates: dict = {}
+    db = get_db()
     if "name" in data:
         updates["name"] = get_str(data, "name", max_len=100)
-    for field in ("phone", "city"):
-        if field in data:
-            updates[field] = get_str(data, field, required=False, max_len=100, default="")
+    if "phone" in data:
+        phone = _phone(data)
+        if phone:
+            _ensure_unique(db, "phone", phone, g.user["_id"])
+            updates["phone"] = phone
+        elif g.user.get("email"):  # an account must keep at least one contact
+            updates["phone"] = ""
+    if "city" in data and g.user["role"] == "buyer":
+        updates["city"] = get_str(data, "city", required=False, max_len=100, default="")
     if "default_address" in data:
         addr = data["default_address"]
         updates["default_address"] = None if addr is None else _address(addr if isinstance(addr, dict) else {})
-    if g.user["role"] == "admin":
-        if "shop_name" in data:
-            updates["shop_name"] = get_str(data, "shop_name", min_len=2, max_len=100)
-        if "shop_description" in data:
-            updates["shop_description"] = get_str(data, "shop_description", required=False, max_len=1000, default="")
     if not updates:
         raise ApiError("Nothing to update")
-    db = get_db()
     db.users.update_one({"_id": g.user["_id"]}, {"$set": updates})
-    if "shop_name" in updates:  # keep denormalised copy on products fresh
-        db.products.update_many({"seller_id": g.user["_id"]}, {"$set": {"seller_name": updates["shop_name"]}})
     return jsonify(user=serialize(db.users.find_one({"_id": g.user["_id"]})))
 
 

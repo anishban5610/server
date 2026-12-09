@@ -15,10 +15,14 @@ def client(app):
     return app.test_client()
 
 
+def email_user(email):
+    return email.split('@')[0].replace('-', '_').lower()
+
+
 def register(client, role="buyer", email=None, **extra):
     body = {"name": f"Test {role}", "email": email or f"{role}@t.com", "password": "Passw0rdX", "role": role, **extra}
     if role == "admin":
-        body.setdefault("shop_name", "Test Shop")
+        body.setdefault("username", email_user(body["email"]))
         body.setdefault("admin_pin", "1234test")
     res = client.post("/api/auth/register", json=body)
     assert res.status_code == 201, res.get_json()

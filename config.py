@@ -22,6 +22,13 @@ class Config:
     # Secret PIN required to create an admin (seller) account. Empty disables admin sign-up.
     ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
 
+    # The single store every admin sells for (override via env if needed).
+    STORE_NAME = os.getenv("STORE_NAME", "Aternos")
+    STORE_PHONE = os.getenv("STORE_PHONE", "9838380993")
+    STORE_EMAIL = os.getenv("STORE_EMAIL", "anishbanerjee2003@gmail.com")
+    STORE_ADDRESS = os.getenv("STORE_ADDRESS", "PB 5A, Eden Court, Kolkata - 700156, WB, India")
+    STORE_CITY = os.getenv("STORE_CITY", "Kolkata")
+
     MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
     MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "ecommerce")
     USE_MOCK_DB = _bool("USE_MOCK_DB")

@@ -9,7 +9,7 @@ from .conftest import ADDRESS, register
 def test_register_login_and_roles(client, buyer, seller):
     assert client.post("/api/auth/register", json={"name": "x", "email": "buyer@t.com", "password": "Passw0rdX"}).status_code == 409
     assert client.post("/api/auth/register", json={"name": "x", "email": "a@b.co", "password": "short"}).status_code == 400
-    assert client.post("/api/auth/register", json={"name": "x", "email": "s@b.co", "password": "Passw0rdX", "role": "admin", "admin_pin": "1234test"}).status_code == 400  # no shop
+    assert client.post("/api/auth/register", json={"name": "x", "email": "s@b.co", "password": "Passw0rdX", "role": "admin", "admin_pin": "1234test"}).status_code == 400  # no username
     assert client.post("/api/auth/login", json={"email": "buyer@t.com", "password": "nope"}).status_code == 401
     res = client.post("/api/auth/login", json={"email": "BUYER@t.com", "password": "Passw0rdX"})
     assert res.status_code == 200 and "password_hash" not in res.get_data(as_text=True)
@@ -52,7 +52,7 @@ def test_search_sort_filter(client, seller, make_product):
 
 def test_seller_owns_inventory(client, seller, make_product):
     p = make_product()
-    other = register(client, "admin", email="other@t.com", shop_name="Other")
+    other = register(client, "admin", email="other@t.com")
     assert client.patch(f"/api/seller/products/{p['id']}", json={"price": 1}, headers=other).status_code == 404
     res = client.patch(f"/api/seller/products/{p['id']}", json={"price": 12.5, "stock": 9}, headers=seller)
     assert res.get_json()["product"]["price"] == 12.5
@@ -140,7 +140,28 @@ def test_mongo_to_sql(app, client, seller, buyer, make_product):
 
 
 def test_admin_signup_requires_pin(client):
-    base = {"name": "x", "email": "a@b.co", "password": "Passw0rdX", "role": "admin", "shop_name": "Shop"}
+    base = {"name": "x", "email": "a@b.co", "password": "Passw0rdX", "role": "admin", "username": "boss"}
     assert client.post("/api/auth/register", json=base).status_code == 403
     assert client.post("/api/auth/register", json={**base, "admin_pin": "wrong"}).status_code == 403
     assert client.post("/api/auth/register", json={**base, "admin_pin": "1234test"}).status_code == 201
+
+
+def test_usernames_and_login_identifiers(client):
+    r = client.post("/api/auth/register", json={"name": "Anish Banerjee", "email": "a@b.co", "password": "Passw0rdX"})
+    buyer = r.get_json()["user"]
+    assert buyer["username"].startswith("anish.banerjee")
+    pin = {"role": "admin", "admin_pin": "1234test", "password": "Passw0rdX", "name": "Boss"}
+    assert client.post("/api/auth/register", json={**pin, "username": "boss"}).status_code == 400  # no email/phone
+    ok = client.post("/api/auth/register", json={**pin, "username": "boss", "phone": "+91 98383-80993"})
+    assert ok.status_code == 201 and "email" not in ok.get_json()["user"]
+    assert client.post("/api/auth/register", json={**pin, "username": "boss", "email": "x@y.co"}).status_code == 409
+    for ident in ("boss", "BOSS", "+919838380993"):
+        assert client.post("/api/auth/login", json={"identifier": ident, "password": "Passw0rdX"}).status_code == 200
+    assert client.post("/api/auth/login", json={"identifier": buyer["username"], "password": "Passw0rdX"}).status_code == 200
+    # second email-less admin must not collide with the first
+    assert client.post("/api/auth/register", json={**pin, "username": "boss2", "phone": "9000000001"}).status_code == 201
+
+
+def test_products_belong_to_store(client, seller, make_product):
+    p = make_product()
+    assert p["seller_name"] == "Aternos" and p["city"] == "Kolkata"

@@ -9,7 +9,7 @@ from .conftest import ADDRESS, register
 def test_register_login_and_roles(client, buyer, seller):
     assert client.post("/api/auth/register", json={"name": "x", "email": "buyer@t.com", "password": "Passw0rdX"}).status_code == 409
     assert client.post("/api/auth/register", json={"name": "x", "email": "a@b.co", "password": "short"}).status_code == 400
-    assert client.post("/api/auth/register", json={"name": "x", "email": "s@b.co", "password": "Passw0rdX", "role": "seller"}).status_code == 400  # no shop
+    assert client.post("/api/auth/register", json={"name": "x", "email": "s@b.co", "password": "Passw0rdX", "role": "admin", "admin_pin": "1234test"}).status_code == 400  # no shop
     assert client.post("/api/auth/login", json={"email": "buyer@t.com", "password": "nope"}).status_code == 401
     res = client.post("/api/auth/login", json={"email": "BUYER@t.com", "password": "Passw0rdX"})
     assert res.status_code == 200 and "password_hash" not in res.get_data(as_text=True)
@@ -52,7 +52,7 @@ def test_search_sort_filter(client, seller, make_product):
 
 def test_seller_owns_inventory(client, seller, make_product):
     p = make_product()
-    other = register(client, "seller", email="other@t.com", shop_name="Other")
+    other = register(client, "admin", email="other@t.com", shop_name="Other")
     assert client.patch(f"/api/seller/products/{p['id']}", json={"price": 1}, headers=other).status_code == 404
     res = client.patch(f"/api/seller/products/{p['id']}", json={"price": 12.5, "stock": 9}, headers=seller)
     assert res.get_json()["product"]["price"] == 12.5
@@ -137,3 +137,10 @@ def test_mongo_to_sql(app, client, seller, buyer, make_product):
     assert counts["order_items"] == 1 and counts["cart_items"] == 1
     with engine.connect() as conn:
         assert conn.execute(text("select total from orders")).scalar() == 10
+
+
+def test_admin_signup_requires_pin(client):
+    base = {"name": "x", "email": "a@b.co", "password": "Passw0rdX", "role": "admin", "shop_name": "Shop"}
+    assert client.post("/api/auth/register", json=base).status_code == 403
+    assert client.post("/api/auth/register", json={**base, "admin_pin": "wrong"}).status_code == 403
+    assert client.post("/api/auth/register", json={**base, "admin_pin": "1234test"}).status_code == 201

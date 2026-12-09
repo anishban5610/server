@@ -54,7 +54,7 @@ def _check_fulfillment(product: dict) -> None:
 
 
 @bp.get("/products")
-@role_required("seller")
+@role_required("admin")
 def my_products():
     """List the seller's products, including inactive ones."""
     items = get_db().products.find({"seller_id": g.user["_id"]}).sort("created_at", -1)
@@ -62,7 +62,7 @@ def my_products():
 
 
 @bp.post("/products")
-@role_required("seller")
+@role_required("admin")
 def create_product():
     """Create a product listing."""
     product = parse_product(json_body())
@@ -85,14 +85,14 @@ def _own_product(product_id) -> dict:
 
 
 @bp.get("/products/<product_id>")
-@role_required("seller")
+@role_required("admin")
 def get_my_product(product_id):
     """Return one of the seller's own products."""
     return jsonify(product=serialize(_own_product(product_id)))
 
 
 @bp.patch("/products/<product_id>")
-@role_required("seller")
+@role_required("admin")
 def update_product(product_id):
     """Partially update a product (any field accepted by creation)."""
     product = _own_product(product_id)
@@ -107,7 +107,7 @@ def update_product(product_id):
 
 
 @bp.delete("/products/<product_id>")
-@role_required("seller")
+@role_required("admin")
 def delete_product(product_id):
     """Remove a listing. It is deactivated (kept for order history), not erased."""
     product = _own_product(product_id)
@@ -116,7 +116,7 @@ def delete_product(product_id):
 
 
 @bp.get("/orders")
-@role_required("seller")
+@role_required("admin")
 def seller_orders():
     """List orders containing this seller's products. Optional ``status`` filter."""
     flt = {"seller_id": g.user["_id"]}
@@ -129,7 +129,7 @@ def seller_orders():
 
 
 @bp.patch("/orders/<order_id>/status")
-@role_required("seller")
+@role_required("admin")
 def update_order_status(order_id):
     """Advance an order. Body: ``{"status": "...", "note": "..."}``. See APIS.md for the flow."""
     data = json_body()
@@ -142,7 +142,7 @@ def update_order_status(order_id):
 
 
 @bp.get("/stats")
-@role_required("seller")
+@role_required("admin")
 def stats():
     """Dashboard numbers: product counts, low stock, orders by status, revenue."""
     db = get_db()

@@ -7,7 +7,7 @@ from app.auth import login_throttle
 @pytest.fixture()
 def app():
     login_throttle._fails.clear()
-    return create_app({"USE_MOCK_DB": True, "SEED_ON_START": False, "TESTING": True})
+    return create_app({"USE_MOCK_DB": True, "SEED_ON_START": False, "TESTING": True, "ADMIN_PIN": "1234test"})
 
 
 @pytest.fixture()
@@ -17,8 +17,9 @@ def client(app):
 
 def register(client, role="buyer", email=None, **extra):
     body = {"name": f"Test {role}", "email": email or f"{role}@t.com", "password": "Passw0rdX", "role": role, **extra}
-    if role == "seller":
+    if role == "admin":
         body.setdefault("shop_name", "Test Shop")
+        body.setdefault("admin_pin", "1234test")
     res = client.post("/api/auth/register", json=body)
     assert res.status_code == 201, res.get_json()
     return {"Authorization": "Bearer " + res.get_json()["token"]}
@@ -26,7 +27,7 @@ def register(client, role="buyer", email=None, **extra):
 
 @pytest.fixture()
 def seller(client):
-    return register(client, "seller", city="Boston")
+    return register(client, "admin", city="Boston")
 
 
 @pytest.fixture()

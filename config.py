@@ -19,6 +19,9 @@ class Config:
     SECRET_KEY = os.getenv("SECRET_KEY", _DEV_KEY)
     JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "24"))
 
+    # Secret PIN required to create an admin (seller) account. Empty disables admin sign-up.
+    ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
+
     MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
     MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "ecommerce")
     USE_MOCK_DB = _bool("USE_MOCK_DB")

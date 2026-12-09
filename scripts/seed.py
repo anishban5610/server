@@ -23,9 +23,9 @@ def seed(db) -> None:
     now = utcnow()
     pw = generate_password_hash(PASSWORD)
     base = {"password_hash": pw, "is_active": True, "created_at": now, "phone": "5551234567"}
-    s1 = db.users.insert_one({**base, "name": "Sam Seller", "email": "seller1@example.com", "role": "seller",
+    s1 = db.users.insert_one({**base, "name": "Sam Seller", "email": "seller1@example.com", "role": "admin",
                               "shop_name": "Tech Haven", "shop_description": "Gadgets & accessories", "city": "Boston"}).inserted_id
-    s2 = db.users.insert_one({**base, "name": "Hana Seller", "email": "seller2@example.com", "role": "seller",
+    s2 = db.users.insert_one({**base, "name": "Hana Seller", "email": "seller2@example.com", "role": "admin",
                               "shop_name": "Home & Hearth", "shop_description": "Everything for your home", "city": "Chicago"}).inserted_id
     db.users.insert_one({**base, "name": "Bea Buyer", "email": "buyer@example.com", "role": "buyer", "city": "Boston"})
 

@@ -1,7 +1,8 @@
 """Account routes: register, login, profile. Mounted at ``/api/auth``."""
+import hmac
 import re
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from ..auth import create_token, hash_password, login_required, login_throttle, verify_password
 from ..db import get_db
@@ -10,7 +11,7 @@ from ..utils import ApiError, get_str, json_body, serialize, utcnow
 bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-ROLES = ("buyer", "seller")
+ROLES = ("buyer", "admin")
 
 
 def _check_password_strength(password) -> str:
@@ -34,16 +35,32 @@ def _address(data: dict) -> dict:
     }
 
 
+def _check_admin_pin(pin) -> None:
+    """Raise unless ``pin`` matches the configured ADMIN_PIN (throttled per IP)."""
+    key = f"pin|{request.remote_addr}"
+    login_throttle.check(key)
+    expected = current_app.config["ADMIN_PIN"]
+    if not expected or not isinstance(pin, str) or not hmac.compare_digest(pin.encode(), expected.encode()):
+        login_throttle.fail(key)
+        raise ApiError("Invalid admin PIN", 403)
+    login_throttle.reset(key)
+
+
 @bp.post("/register")
 def register():
-    """Create a buyer or seller account and return ``{token, user}``."""
+    """Create a buyer or admin account and return ``{token, user}``.
+
+    Admin accounts additionally require the secret ``admin_pin`` (config ``ADMIN_PIN``).
+    """
     data = json_body()
     email = get_str(data, "email", max_len=254).lower()
     if not EMAIL_RE.match(email):
         raise ApiError("Invalid email address")
     role = data.get("role", "buyer")
     if role not in ROLES:
-        raise ApiError("'role' must be 'buyer' or 'seller'")
+        raise ApiError("'role' must be 'buyer' or 'admin'")
+    if role == "admin":
+        _check_admin_pin(data.get("admin_pin"))
     user = {
         "name": get_str(data, "name", max_len=100),
         "email": email,
@@ -54,7 +71,7 @@ def register():
         "is_active": True,
         "created_at": utcnow(),
     }
-    if role == "seller":
+    if role == "admin":
         user["shop_name"] = get_str(data, "shop_name", min_len=2, max_len=100)
         user["shop_description"] = get_str(data, "shop_description", required=False, max_len=1000, default="")
     db = get_db()
@@ -100,7 +117,7 @@ def update_me():
     if "default_address" in data:
         addr = data["default_address"]
         updates["default_address"] = None if addr is None else _address(addr if isinstance(addr, dict) else {})
-    if g.user["role"] == "seller":
+    if g.user["role"] == "admin":
         if "shop_name" in data:
             updates["shop_name"] = get_str(data, "shop_name", min_len=2, max_len=100)
         if "shop_description" in data:

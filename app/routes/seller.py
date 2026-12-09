@@ -140,16 +140,19 @@ def seller_orders():
 @bp.patch("/orders/<order_id>/status")
 @role_required("admin")
 def update_order_status(order_id):
-    """Advance an order. Body: ``{"status": "...", "note": "..."}``. See APIS.md for the flow."""
+    """Advance an order. Body: ``{"status", "note"?, "tracking"?}`` (tracking is required for ``shipped``)."""
     data = json_body()
     status = get_str(data, "status")
     note = get_str(data, "note", required=False, max_len=300, default="")
     order = get_db().orders.find_one({"_id": oid(order_id, "order id"), "seller_id": g.user["_id"]})
     if not order:
         raise ApiError("Order not found", 404)
+    tracking = get_str(data, "tracking", required=False, max_len=300, default="")
+    if status == "shipped" and not tracking:
+        raise ApiError("A tracking number or tracking link is required to mark an order as shipped")
     if status == "cancelled" and order["status"] != "placed" and len(note) < 3:
         raise ApiError("A reason is required when cancelling an order you already confirmed")
-    return jsonify(order=present_order(apply_status(order, status, g.user, note), g.user))
+    return jsonify(order=present_order(apply_status(order, status, g.user, note, tracking), g.user))
 
 
 @bp.get("/stats")

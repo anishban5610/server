@@ -7,7 +7,7 @@ from config import Config
 
 from .db import init_db
 from .realtime import sock
-from .routes import auth, cart, notifications, orders, products, seller
+from .routes import auth, cart, meta, notifications, orders, products, seller
 from .utils import ApiError
 
 
@@ -26,7 +26,7 @@ def create_app(overrides: dict | None = None) -> Flask:
     init_db(app)
     sock.init_app(app)
 
-    for module in (auth, products, cart, orders, seller, notifications):
+    for module in (auth, products, cart, orders, seller, notifications, meta):
         app.register_blueprint(module.bp)
 
     @app.get("/api/health")

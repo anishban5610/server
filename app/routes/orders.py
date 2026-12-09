@@ -3,6 +3,7 @@
 Mounted at ``/api/orders``. One checkout produces one order *per seller*.
 """
 import secrets
+from urllib.parse import urlparse
 
 from flask import Blueprint, current_app, g, jsonify, request
 
@@ -15,23 +16,36 @@ from .auth import _address
 bp = Blueprint("orders", __name__, url_prefix="/api/orders")
 
 FULFILLMENTS = ("delivery", "pickup")
-ORDER_STATUSES = ("placed", "confirmed", "out_for_delivery", "ready_for_pickup", "delivered", "cancelled")
+ORDER_STATUSES = ("placed", "confirmed", "shipped", "ready_for_pickup", "delivered", "cancelled")
 
 # status -> statuses it may move to. The fulfilment-specific step is resolved in next_statuses().
 _TRANSITIONS = {
     "placed": ["confirmed", "cancelled"],
-    "confirmed": ["out_for_delivery", "ready_for_pickup", "cancelled"],
-    "out_for_delivery": ["delivered", "cancelled"],
+    "confirmed": ["shipped", "ready_for_pickup", "cancelled"],
+    "shipped": ["delivered", "cancelled"],
     "ready_for_pickup": ["delivered", "cancelled"],
     "delivered": [],
     "cancelled": [],
 }
 
 
+def tracking_url(tracking: str) -> str:
+    """Return ``tracking`` as a safe http(s) link, or ``""`` when it is a plain tracking number."""
+    value = tracking.strip()
+    if value.lower().startswith("www."):
+        value = "https://" + value
+    if "://" not in value:
+        return ""
+    parts = urlparse(value)
+    if parts.scheme not in ("http", "https") or not parts.netloc or " " in value:
+        raise ApiError("Tracking link must be a valid http(s) URL, or just enter the tracking number")
+    return value
+
+
 def next_statuses(order: dict) -> list[str]:
     """Statuses the seller may move ``order`` to (respecting delivery vs pickup)."""
     out = list(_TRANSITIONS[order["status"]])
-    drop = "ready_for_pickup" if order["fulfillment"] == "delivery" else "out_for_delivery"
+    drop = "ready_for_pickup" if order["fulfillment"] == "delivery" else "shipped"
     return [s for s in out if s != drop]
 
 
@@ -42,8 +56,10 @@ def restock(order: dict) -> None:
         db.products.update_one({"_id": item["product_id"]}, {"$inc": {"stock": item["quantity"]}})
 
 
-def apply_status(order: dict, new_status: str, actor: dict, note: str = "") -> dict:
+def apply_status(order: dict, new_status: str, actor: dict, note: str = "", tracking: str = "") -> dict:
     """Move ``order`` to ``new_status`` after validating the transition.
+
+    ``tracking`` (number or URL) is stored when the order is ``shipped``.
 
     Side effects: ``delivered`` marks the cash payment as collected and bumps
     product ``sold_count``; ``cancelled`` restocks. Returns the updated order.
@@ -54,6 +70,9 @@ def apply_status(order: dict, new_status: str, actor: dict, note: str = "") -> d
     now = utcnow()
     update = {"$set": {"status": new_status, "updated_at": now},
               "$push": {"status_history": {"status": new_status, "at": now, "by": actor["_id"], "note": note}}}
+    if new_status == "shipped":
+        update["$set"].update({"tracking": tracking, "tracking_url": tracking_url(tracking), "shipped_at": now})
+        update["$push"]["status_history"]["note"] = f"Tracking: {tracking}"
     if new_status == "cancelled":
         update["$set"].update({"cancel_reason": note, "cancelled_by": "buyer" if actor["_id"] == order["buyer_id"] else "store"})
     if new_status == "delivered":
@@ -66,7 +85,7 @@ def apply_status(order: dict, new_status: str, actor: dict, note: str = "") -> d
         raise ApiError("Order was modified by someone else, please retry", 409)
     if new_status == "cancelled":
         restock(order)
-    notify_status_change(order, new_status, actor, note)
+    notify_status_change(order, new_status, actor, note, tracking)
     return db.orders.find_one({"_id": order["_id"]})
 
 
@@ -227,6 +246,6 @@ def cancel_order(order_id):
     if not order:
         raise ApiError("Order not found", 404)
     if order["status"] not in ("placed", "confirmed"):
-        raise ApiError("Only orders that are not yet out for delivery/ready can be cancelled", 409)
+        raise ApiError("Only orders that are not yet shipped/ready can be cancelled", 409)
     updated = apply_status(order, "cancelled", g.user, "Cancelled by buyer")
     return jsonify(order=present_order(updated, g.user))

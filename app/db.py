@@ -21,6 +21,7 @@ def init_db(app: Flask) -> None:
     db = client[app.config["MONGO_DB_NAME"]]
     app.extensions["mongo_db"] = db
     ensure_indexes(db)
+    db.orders.update_many({"status": "out_for_delivery"}, {"$set": {"status": "shipped"}})  # renamed status
 
 
 def get_db():

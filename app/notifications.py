@@ -6,7 +6,6 @@ from .utils import serialize, utcnow
 # Buyer-facing text for each status an order can move to.
 _BUYER_TEXT = {
     "confirmed": "was confirmed by the store.",
-    "out_for_delivery": "is out for delivery.",
     "ready_for_pickup": "is ready for pickup.",
     "delivered": "was delivered. Thanks for shopping!",
 }
@@ -31,7 +30,7 @@ def notify_new_order(order: dict) -> None:
            f"({order['fulfillment']}).", order)
 
 
-def notify_status_change(order: dict, new_status: str, actor: dict, note: str = "") -> None:
+def notify_status_change(order: dict, new_status: str, actor: dict, note: str = "", tracking: str = "") -> None:
     """Tell the other party about a status change made by ``actor``."""
     num = order["order_number"]
     if new_status == "cancelled":
@@ -40,5 +39,7 @@ def notify_status_change(order: dict, new_status: str, actor: dict, note: str = 
         else:
             reason = f" Reason: {note}" if note else ""
             notify(order["buyer_id"], "order_cancelled", f"Your order {num} was cancelled by the store.{reason}", order)
+    elif new_status == "shipped":
+        notify(order["buyer_id"], "order_shipped", f"Your order {num} has been shipped. Tracking: {tracking}", order)
     elif new_status in _BUYER_TEXT:
         notify(order["buyer_id"], f"order_{new_status}", f"Your order {num} {_BUYER_TEXT[new_status]}", order)

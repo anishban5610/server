@@ -82,11 +82,13 @@ def test_checkout_cod_flow(client, seller, buyer, make_product):
     assert client.get("/api/cart", headers=buyer).get_json()["cart"]["item_count"] == 0
 
     oid = order["id"]
-    st = lambda s: client.patch(f"/api/seller/orders/{oid}/status", json={"status": s}, headers=seller)
+    st = lambda s, **kw: client.patch(f"/api/seller/orders/{oid}/status", json={"status": s, **kw}, headers=seller)
     assert st("delivered").status_code == 409                # can't skip steps
     assert st("ready_for_pickup").status_code == 409         # delivery order
     assert st("confirmed").status_code == 200
-    assert st("out_for_delivery").status_code == 200
+    assert st("shipped").status_code == 400  # tracking required
+    assert st("shipped", tracking="ftp://x").status_code == 400
+    assert st("shipped", tracking="TRK123456").status_code == 200
     done = st("delivered").get_json()["order"]
     assert done["payment"]["status"] == "paid"
     assert client.patch(f"/api/seller/orders/{oid}/status", json={"status": "delivered"}, headers=buyer).status_code == 403
@@ -217,9 +219,9 @@ def test_one_review_per_product_and_seller_order_detail(client, seller, buyer, m
     client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 2}, headers=buyer)
     o = client.post("/api/orders/checkout", json={"fulfillment": "delivery", "delivery_address": ADDRESS},
                     headers=buyer).get_json()["orders"][0]
-    st = lambda s: client.patch(f"/api/seller/orders/{o['id']}/status", json={"status": s}, headers=seller)
-    for s in ("confirmed", "out_for_delivery", "delivered"):
-        assert st(s).status_code == 200
+    st = lambda s, **kw: client.patch(f"/api/seller/orders/{o['id']}/status", json={"status": s, **kw}, headers=seller)
+    for s, kw in (("confirmed", {}), ("shipped", {"tracking": "TRK1"}), ("delivered", {})):
+        assert st(s, **kw).status_code == 200
     d = client.get(f"/api/orders/{o['id']}", headers=seller).get_json()["order"]
     assert d["buyer"]["phone"] and d["items"][0]["current_stock"] == 3 and d["items"][0]["stock_status"] == "low_stock"
     assert "buyer" not in client.get(f"/api/orders/{o['id']}", headers=buyer).get_json()["order"]
@@ -231,3 +233,28 @@ def test_one_review_per_product_and_seller_order_detail(client, seller, buyer, m
     assert len(mine) == 1 and mine[0]["comment"] == "ok"
     assert client.get("/api/products", ).get_json()["items"][0]["rating_count"] == 1
     assert client.get("/api/store").get_json()["name"] == "Aternos"
+
+
+def test_every_route_is_documented(app):
+    from app.apidocs import documented_routes
+
+    docs = documented_routes()
+    for rule in app.url_map.iter_rules():
+        if rule.endpoint == "static" or rule.rule == "/":
+            continue
+        methods = {"WS"} if rule.rule == "/api/ws" else rule.methods - {"HEAD", "OPTIONS"}
+        for m in methods:
+            assert (m, rule.rule) in docs, f"{m} {rule.rule} is missing from app/apidocs.py"
+    live = {(m, r.rule) for r in app.url_map.iter_rules() for m in (r.methods or ())} | {("WS", "/api/ws")}
+    for m, path in docs:
+        assert (m, path) in live, f"apidocs lists {m} {path} but no such route exists"
+
+
+def test_docs_page_and_selftest(client):
+    page = client.get("/")
+    assert page.status_code == 200 and b"/api/auth/register" in page.data and b"API active" in page.data
+    report = client.post("/api/selftest").get_json()
+    failed = [c for c in report["checks"] if not c["ok"]]
+    assert not failed, failed
+    assert report["status"] == "active" and report["total"] >= 25
+    assert client.get("/api/selftest").get_json()["cached"] is True

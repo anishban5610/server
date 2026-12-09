@@ -148,12 +148,12 @@ def add_review(product_id):
     if not bought:
         raise ApiError("You can only review products from delivered orders", 403)
     now = utcnow()
+    existing = db.reviews.find_one({"product_id": pid, "user_id": g.user["_id"]}, {"_id": 1})
     db.reviews.update_one({"product_id": pid, "user_id": g.user["_id"]},
                           {"$set": {"rating": rating, "comment": comment, "user_name": g.user["name"],
-                                    "updated_at": now},
-                           "$setOnInsert": {"created_at": now}}, upsert=True)
+                                    "updated_at": now, **({"edited": True} if existing else {})},
+                           "$setOnInsert": {"created_at": now, **({} if existing else {"edited": False})}}, upsert=True)
     review = db.reviews.find_one({"product_id": pid, "user_id": g.user["_id"]})
-    review["edited"] = review["updated_at"] != review["created_at"]
     all_ratings = [r["rating"] for r in db.reviews.find({"product_id": pid}, {"rating": 1})]
     db.products.update_one({"_id": pid}, {"$set": {
         "rating_avg": round(sum(all_ratings) / len(all_ratings), 2), "rating_count": len(all_ratings)}})

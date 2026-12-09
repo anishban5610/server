@@ -1,5 +1,6 @@
 Flask>=3.0,<4.0
 flask-cors>=4.0
-pymongo>=4.6
+pymongo[srv]>=4.6
 PyJWT>=2.8
 python-dotenv>=1.0
+gunicorn>=22.0

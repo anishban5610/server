@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: ecommerce-api
+    runtime: python
+    plan: free
+    rootDir: .
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn wsgi:app --bind 0.0.0.0:$PORT --workers 2 --timeout 60
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: APP_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: MONGO_URI        # Atlas connection string (mongodb+srv://...)
+        sync: false
+      - key: MONGO_DB_NAME
+        value: ecommerce
+      - key: CORS_ORIGINS     # your Vercel URL, e.g. https://your-app.vercel.app
+        sync: false

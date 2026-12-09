@@ -197,7 +197,26 @@ def get_order(order_id):
     order = get_db().orders.find_one({"_id": oid(order_id, "order id")})
     if not order or g.user["_id"] not in (order["buyer_id"], order["seller_id"]):
         raise ApiError("Order not found", 404)
-    return jsonify(order=present_order(order, g.user))
+    data = present_order(order, g.user)
+    if g.user["_id"] == order["seller_id"]:
+        _add_seller_details(data, order)
+    return jsonify(order=data)
+
+
+def _add_seller_details(data: dict, order: dict) -> None:
+    """Attach buyer contact details and live inventory status to a seller's order view."""
+    db = get_db()
+    buyer = db.users.find_one({"_id": order["buyer_id"]}) or {}
+    data["buyer"] = {"name": order["buyer_name"], "username": buyer.get("username", ""),
+                     "email": buyer.get("email", ""), "phone": order["buyer_phone"]}
+    stock = {p["_id"]: p["stock"] for p in db.products.find(
+        {"_id": {"$in": [i["product_id"] for i in order["items"]]}}, {"stock": 1})}
+    threshold = current_app.config["LOW_STOCK_THRESHOLD"]
+    for item, raw in zip(data["items"], order["items"]):
+        cur = stock.get(raw["product_id"])
+        item["current_stock"] = cur
+        item["stock_status"] = ("removed" if cur is None else "out_of_stock" if cur == 0
+                                else "low_stock" if cur <= threshold else "in_stock")
 
 
 @bp.post("/<order_id>/cancel")

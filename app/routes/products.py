@@ -123,10 +123,20 @@ def list_reviews(product_id):
     return jsonify(reviews=serialize(list(reviews)))
 
 
+@bp.get("/my-reviews")
+@role_required("buyer")
+def my_reviews():
+    """The caller's own reviews (one per product), so the UI can show/edit them."""
+    return jsonify(reviews=serialize(list(get_db().reviews.find({"user_id": g.user["_id"]}))))
+
+
 @bp.post("/<product_id>/reviews")
 @role_required("buyer")
 def add_review(product_id):
-    """Create or update the caller's review. Requires a delivered order containing the product."""
+    """Create the caller's review, or edit it if one exists (one review per buyer per product).
+
+    Requires a delivered order containing the product. Returns the saved review.
+    """
     pid = oid(product_id, "product id")
     data = json_body()
     rating = get_num(data, "rating", minimum=1, maximum=5, integer=True)
@@ -142,7 +152,9 @@ def add_review(product_id):
                           {"$set": {"rating": rating, "comment": comment, "user_name": g.user["name"],
                                     "updated_at": now},
                            "$setOnInsert": {"created_at": now}}, upsert=True)
+    review = db.reviews.find_one({"product_id": pid, "user_id": g.user["_id"]})
+    review["edited"] = review["updated_at"] != review["created_at"]
     all_ratings = [r["rating"] for r in db.reviews.find({"product_id": pid}, {"rating": 1})]
     db.products.update_one({"_id": pid}, {"$set": {
         "rating_avg": round(sum(all_ratings) / len(all_ratings), 2), "rating_count": len(all_ratings)}})
-    return jsonify(message="Review saved"), 201
+    return jsonify(message="Review saved", review=serialize(review)), 201

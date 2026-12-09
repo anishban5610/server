@@ -210,3 +210,24 @@ def test_notification_is_pushed_over_websocket_hub(app, client, seller, buyer, m
         assert msg["type"] == "notification" and "New order" in msg["notification"]["message"]
     finally:
         hub.remove(sid, conn)
+
+
+def test_one_review_per_product_and_seller_order_detail(client, seller, buyer, make_product):
+    p = make_product(stock=5)
+    client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 2}, headers=buyer)
+    o = client.post("/api/orders/checkout", json={"fulfillment": "delivery", "delivery_address": ADDRESS},
+                    headers=buyer).get_json()["orders"][0]
+    st = lambda s: client.patch(f"/api/seller/orders/{o['id']}/status", json={"status": s}, headers=seller)
+    for s in ("confirmed", "out_for_delivery", "delivered"):
+        assert st(s).status_code == 200
+    d = client.get(f"/api/orders/{o['id']}", headers=seller).get_json()["order"]
+    assert d["buyer"]["phone"] and d["items"][0]["current_stock"] == 3 and d["items"][0]["stock_status"] == "low_stock"
+    assert "buyer" not in client.get(f"/api/orders/{o['id']}", headers=buyer).get_json()["order"]
+    url = f"/api/products/{p['id']}/reviews"
+    assert client.post(url, json={"rating": 5, "comment": "great"}, headers=buyer).status_code == 201
+    r = client.post(url, json={"rating": 3, "comment": "ok"}, headers=buyer).get_json()["review"]
+    assert r["rating"] == 3 and r["edited"] is True
+    mine = client.get("/api/products/my-reviews", headers=buyer).get_json()["reviews"]
+    assert len(mine) == 1 and mine[0]["comment"] == "ok"
+    assert client.get("/api/products", ).get_json()["items"][0]["rating_count"] == 1
+    assert client.get("/api/store").get_json()["name"] == "Aternos"

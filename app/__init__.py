@@ -33,6 +33,12 @@ def create_app(overrides: dict | None = None) -> Flask:
     def health():
         return jsonify(status="ok")
 
+    @app.get("/api/store")
+    def store():
+        """Public store details (used on receipts)."""
+        c = app.config
+        return jsonify(name=c["STORE_NAME"], phone=c["STORE_PHONE"], email=c["STORE_EMAIL"], address=c["STORE_ADDRESS"])
+
     @app.errorhandler(ApiError)
     def handle_api_error(err: ApiError):
         body = {"error": err.message}

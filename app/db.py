@@ -53,3 +53,5 @@ def ensure_indexes(db) -> None:
     db.orders.create_index([("buyer_id", 1), ("created_at", -1)])
     db.orders.create_index([("seller_id", 1), ("created_at", -1)])
     db.reviews.create_index([("product_id", 1), ("user_id", 1)], unique=True)
+    db.notifications.create_index([("user_id", 1), ("created_at", -1)])
+    db.notifications.create_index([("user_id", 1), ("read", 1)])

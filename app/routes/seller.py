@@ -147,6 +147,8 @@ def update_order_status(order_id):
     order = get_db().orders.find_one({"_id": oid(order_id, "order id"), "seller_id": g.user["_id"]})
     if not order:
         raise ApiError("Order not found", 404)
+    if status == "cancelled" and order["status"] != "placed" and len(note) < 3:
+        raise ApiError("A reason is required when cancelling an order you already confirmed")
     return jsonify(order=present_order(apply_status(order, status, g.user, note), g.user))
 
 

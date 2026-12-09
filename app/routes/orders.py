@@ -8,6 +8,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from ..auth import login_required, role_required
 from ..db import get_db
+from ..notifications import notify_new_order, notify_status_change
 from ..utils import ApiError, get_str, json_body, oid, serialize, utcnow
 from .auth import _address
 
@@ -53,6 +54,8 @@ def apply_status(order: dict, new_status: str, actor: dict, note: str = "") -> d
     now = utcnow()
     update = {"$set": {"status": new_status, "updated_at": now},
               "$push": {"status_history": {"status": new_status, "at": now, "by": actor["_id"], "note": note}}}
+    if new_status == "cancelled":
+        update["$set"].update({"cancel_reason": note, "cancelled_by": "buyer" if actor["_id"] == order["buyer_id"] else "store"})
     if new_status == "delivered":
         update["$set"].update({"payment.status": "paid", "payment.paid_at": now})
         for item in order["items"]:
@@ -63,6 +66,7 @@ def apply_status(order: dict, new_status: str, actor: dict, note: str = "") -> d
         raise ApiError("Order was modified by someone else, please retry", 409)
     if new_status == "cancelled":
         restock(order)
+    notify_status_change(order, new_status, actor, note)
     return db.orders.find_one({"_id": order["_id"]})
 
 
@@ -169,6 +173,8 @@ def checkout():
     for o, i in zip(orders, ids):
         o["_id"] = i
     db.carts.delete_one({"user_id": g.user["_id"]})
+    for o in orders:
+        notify_new_order(o)
     return jsonify(orders=serialize(orders), message="Order placed. Pay cash on delivery/pickup."), 201
 
 

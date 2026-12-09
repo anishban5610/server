@@ -33,12 +33,10 @@ def create_token(user: dict) -> str:
     return jwt.encode(payload, current_app.config["SECRET_KEY"], algorithm="HS256")
 
 
-def _user_from_request() -> dict | None:
-    header = request.headers.get("Authorization", "")
-    if not header.startswith("Bearer "):
-        return None
+def user_from_token(token: str) -> dict:
+    """Return the active user a JWT belongs to, or raise a 401 ApiError."""
     try:
-        payload = jwt.decode(header[7:], current_app.config["SECRET_KEY"], algorithms=["HS256"])
+        payload = jwt.decode(token, current_app.config["SECRET_KEY"], algorithms=["HS256"])
     except jwt.ExpiredSignatureError:
         raise ApiError("Session expired, please log in again", 401)
     except jwt.InvalidTokenError:
@@ -47,6 +45,13 @@ def _user_from_request() -> dict | None:
     if not user:
         raise ApiError("Account not found or disabled", 401)
     return user
+
+
+def _user_from_request() -> dict | None:
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        return None
+    return user_from_token(header[7:])
 
 
 def optional_user() -> dict | None:

@@ -165,3 +165,48 @@ def test_usernames_and_login_identifiers(client):
 def test_products_belong_to_store(client, seller, make_product):
     p = make_product()
     assert p["seller_name"] == "Aternos" and p["city"] == "Kolkata"
+
+
+def test_notifications_and_cancel_reason(client, seller, buyer, make_product):
+    p = make_product(stock=5)
+    client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 1}, headers=buyer)
+    addr = {"full_name": "B", "phone": "5551234567", "line1": "1 St", "city": "C", "postal_code": "1"}
+    oid_ = client.post("/api/orders/checkout", json={"fulfillment": "delivery", "delivery_address": addr},
+                       headers=buyer).get_json()["orders"][0]["id"]
+    sn = client.get("/api/notifications", headers=seller).get_json()
+    assert sn["unread_count"] == 1 and "New order" in sn["items"][0]["message"]
+    st = lambda s, **kw: client.patch(f"/api/seller/orders/{oid_}/status", json={"status": s, **kw}, headers=seller)
+    assert st("confirmed").status_code == 200
+    assert "confirmed" in client.get("/api/notifications", headers=buyer).get_json()["items"][0]["message"]
+    assert st("cancelled").status_code == 400  # confirmed -> cancelled needs a reason
+    assert st("cancelled", note="Out of stock").status_code == 200
+    msg = client.get("/api/notifications", headers=buyer).get_json()["items"][0]["message"]
+    assert "Out of stock" in msg
+    order = client.get("/api/orders", headers=buyer).get_json()["orders"][0]
+    assert order["cancel_reason"] == "Out of stock" and order["cancelled_by"] == "store"
+    nid = sn["items"][0]["id"]
+    assert client.post(f"/api/notifications/{nid}/read", headers=seller).status_code == 200
+    assert client.post(f"/api/notifications/{nid}/read", headers=buyer).status_code == 404  # not theirs
+    client.post("/api/notifications/read-all", headers=buyer)
+    assert client.get("/api/notifications", headers=buyer).get_json()["unread_count"] == 0
+
+
+def test_notification_is_pushed_over_websocket_hub(app, client, seller, buyer, make_product):
+    from app.realtime import hub
+
+    class FakeWs:
+        sent = []
+        def send(self, text): self.sent.append(text)
+
+    sid = client.get("/api/auth/me", headers=seller).get_json()["user"]["id"]
+    ws = FakeWs()
+    conn = hub.add(sid, ws)
+    try:
+        p = make_product(stock=3)
+        client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 1}, headers=buyer)
+        client.post("/api/orders/checkout", json={"fulfillment": "delivery", "delivery_address": ADDRESS}, headers=buyer)
+        import json
+        msg = json.loads(ws.sent[0])
+        assert msg["type"] == "notification" and "New order" in msg["notification"]["message"]
+    finally:
+        hub.remove(sid, conn)

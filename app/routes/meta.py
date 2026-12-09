@@ -10,25 +10,25 @@ from ..selftest import runner
 bp = Blueprint("meta", __name__)
 
 _CSS = """
-:root{--brand:#0f766e;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bg:#f8fafc}
+:root{--brand:#2dd4bf;--ink:#e2e8f0;--muted:#94a3b8;--line:#263449;--bg:#0b1220;color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,Segoe UI,sans-serif;color:var(--ink);background:var(--bg)}
 .wrap{display:grid;grid-template-columns:230px 1fr;max-width:1180px;margin:0 auto;gap:2rem;padding:1.5rem}
 nav.side{position:sticky;top:1rem;align-self:start;font-size:.9rem}nav.side a{display:block;padding:.2rem 0;color:var(--muted);text-decoration:none}nav.side a:hover{color:var(--brand)}
 h1{margin:.2rem 0}h2{margin-top:2.2rem;border-bottom:2px solid var(--line);padding-bottom:.3rem}
-code,pre{font-family:ui-monospace,Consolas,monospace;font-size:.85em}code{background:#eef2f7;padding:.05rem .3rem;border-radius:4px}
-pre{background:#0f172a;color:#e2e8f0;padding:.8rem 1rem;border-radius:8px;overflow:auto;margin:.5rem 0}
-.ep{background:#fff;border:1px solid var(--line);border-radius:10px;margin:.8rem 0;padding:.2rem 1rem .8rem}
+code,pre{font-family:ui-monospace,Consolas,monospace;font-size:.85em}code{background:#1e293b;padding:.05rem .3rem;border-radius:4px}
+pre{background:#020617;border:1px solid var(--line);color:#e2e8f0;padding:.8rem 1rem;border-radius:8px;overflow:auto;margin:.5rem 0}
+.ep{background:#111a2c;border:1px solid var(--line);border-radius:10px;margin:.8rem 0;padding:.2rem 1rem .8rem}
 .ep summary{cursor:pointer;padding:.7rem 0;display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;list-style:none}
 .ep summary::-webkit-details-marker{display:none}.path{font-family:ui-monospace,Consolas,monospace;font-weight:600}
 .m{font-weight:700;font-size:.75rem;padding:.2rem .5rem;border-radius:6px;color:#fff;min-width:3.6rem;text-align:center}
 .GET{background:#2563eb}.POST{background:#16a34a}.PUT{background:#d97706}.PATCH{background:#7c3aed}.DELETE{background:#dc2626}.WS{background:#0891b2}
-.tag{font-size:.72rem;padding:.1rem .5rem;border-radius:99px;background:#e2e8f0;color:#334155}.tag.admin{background:#fef3c7;color:#92400e}.tag.buyer{background:#dbeafe;color:#1e40af}
+.tag{font-size:.72rem;padding:.1rem .5rem;border-radius:99px;background:#1e293b;color:#cbd5e1}.tag.admin{background:#422006;color:#fcd34d}.tag.buyer{background:#172554;color:#93c5fd}
 table{border-collapse:collapse;width:100%;font-size:.88rem}td,th{border-top:1px solid var(--line);padding:.3rem .5rem;text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600}
-.muted{color:var(--muted)}.err{color:#b91c1c}
-#status{border-radius:12px;padding:1rem 1.2rem;margin:1rem 0;border:1px solid var(--line);background:#fff}
-#status.active{background:#ecfdf5;border-color:#6ee7b7}#status.degraded{background:#fef2f2;border-color:#fca5a5}
-.dot{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;background:#94a3b8;margin-right:.5rem}.active .dot{background:#16a34a;box-shadow:0 0 0 4px #bbf7d0}.degraded .dot{background:#dc2626}
-button{font:inherit;padding:.4rem .9rem;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;cursor:pointer}button:disabled{opacity:.5}
+.muted{color:var(--muted)}.err{color:#f87171}
+#status{border-radius:12px;padding:1rem 1.2rem;margin:1rem 0;border:1px solid var(--line);background:#111a2c}
+#status.active{background:#052e24;border-color:#0f766e}#status.degraded{background:#3b0d0d;border-color:#b91c1c}
+.dot{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;background:#94a3b8;margin-right:.5rem}.active .dot{background:#16a34a;box-shadow:0 0 0 4px #14532d}.degraded .dot{background:#dc2626}
+button{font:inherit;padding:.4rem .9rem;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#042f2e;font-weight:600;cursor:pointer}button:disabled{opacity:.5}
 #checks li{list-style:none;padding:.15rem 0}#checks{padding:0;margin:.6rem 0 0;columns:2}.pass::before{content:"✓ ";color:#16a34a;font-weight:700}.fail::before{content:"✕ ";color:#dc2626;font-weight:700}
 @media(max-width:800px){.wrap{grid-template-columns:1fr}nav.side{display:none}#checks{columns:1}}
 """

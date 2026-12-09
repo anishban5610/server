@@ -1,0 +1,4 @@
+-r requirements.txt
+-r requirements-migrate.txt
+mongomock>=4.1
+pytest>=8.0

@@ -1,0 +1,139 @@
+from sqlalchemy import create_engine, text
+
+from migrations.mongo_to_sql import migrate
+
+from .conftest import ADDRESS, register
+
+
+# ------------------------------------------------------------------ accounts
+def test_register_login_and_roles(client, buyer, seller):
+    assert client.post("/api/auth/register", json={"name": "x", "email": "buyer@t.com", "password": "Passw0rdX"}).status_code == 409
+    assert client.post("/api/auth/register", json={"name": "x", "email": "a@b.co", "password": "short"}).status_code == 400
+    assert client.post("/api/auth/register", json={"name": "x", "email": "s@b.co", "password": "Passw0rdX", "role": "seller"}).status_code == 400  # no shop
+    assert client.post("/api/auth/login", json={"email": "buyer@t.com", "password": "nope"}).status_code == 401
+    res = client.post("/api/auth/login", json={"email": "BUYER@t.com", "password": "Passw0rdX"})
+    assert res.status_code == 200 and "password_hash" not in res.get_data(as_text=True)
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/seller/products", headers=buyer).status_code == 403
+    assert client.get("/api/cart", headers=seller).status_code == 403
+
+
+def test_login_throttle(client, buyer):
+    for _ in range(8):
+        client.post("/api/auth/login", json={"email": "buyer@t.com", "password": "bad"})
+    assert client.post("/api/auth/login", json={"email": "buyer@t.com", "password": "Passw0rdX"}).status_code == 429
+
+
+# ------------------------------------------------------------- catalogue
+def test_search_sort_filter(client, seller, make_product):
+    make_product(title="Red Mug", price=10, category="Kitchen", tags=["mug"])
+    make_product(title="Blue Lamp", price=50, category="Home", pickup_available=False, pickup_address="", stock=0)
+    make_product(title="Green Kettle", price=30, category="Kitchen", delivery_available=False)
+
+    def titles(qs):
+        res = client.get("/api/products?" + qs)
+        assert res.status_code == 200, res.get_json()
+        return [p["title"] for p in res.get_json()["items"]]
+
+    assert titles("q=mug") == ["Red Mug"]
+    assert titles("q=kitchen&sort=price_desc") == ["Green Kettle", "Red Mug"]
+    assert titles("sort=name_asc") == ["Blue Lamp", "Green Kettle", "Red Mug"]
+    assert titles("min_price=20&max_price=40") == ["Green Kettle"]
+    assert titles("fulfillment=pickup&sort=name_asc") == ["Green Kettle", "Red Mug"]
+    assert titles("fulfillment=delivery&sort=name_asc") == ["Blue Lamp", "Red Mug"]
+    assert titles("in_stock=true&sort=name_asc") == ["Green Kettle", "Red Mug"]
+    assert titles("category=home") == ["Blue Lamp"]
+    assert client.get("/api/products?sort=bogus").status_code == 400
+    page = client.get("/api/products?limit=2&page=2&sort=name_asc").get_json()
+    assert page["total"] == 3 and page["pages"] == 2 and len(page["items"]) == 1
+    cats = client.get("/api/products/categories").get_json()
+    assert {c["name"] for c in cats["categories"]} == {"Kitchen", "Home"}
+
+
+def test_seller_owns_inventory(client, seller, make_product):
+    p = make_product()
+    other = register(client, "seller", email="other@t.com", shop_name="Other")
+    assert client.patch(f"/api/seller/products/{p['id']}", json={"price": 1}, headers=other).status_code == 404
+    res = client.patch(f"/api/seller/products/{p['id']}", json={"price": 12.5, "stock": 9}, headers=seller)
+    assert res.get_json()["product"]["price"] == 12.5
+    assert client.post("/api/seller/products", json={"title": "x"}, headers=seller).status_code == 400
+    assert client.post("/api/seller/products", json={"title": "No fulfilment", "price": 1, "category": "c", "stock": 1,
+                                                     "delivery_available": False, "pickup_available": False}, headers=seller).status_code == 400
+    client.delete(f"/api/seller/products/{p['id']}", headers=seller)
+    assert client.get(f"/api/products/{p['id']}").status_code == 404
+
+
+# ------------------------------------------------------------ cart + orders
+def test_checkout_cod_flow(client, seller, buyer, make_product):
+    p = make_product(stock=5)
+    assert client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 9}, headers=buyer).status_code == 409
+    res = client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 2}, headers=buyer)
+    assert res.get_json()["cart"]["subtotal"] == 20
+
+    base = {"fulfillment": "delivery", "delivery_address": ADDRESS}
+    assert client.post("/api/orders/checkout", json={**base, "payment_method": "card"}, headers=buyer).status_code == 400
+    assert client.post("/api/orders/checkout", json={"fulfillment": "delivery"}, headers=buyer).status_code == 400  # no address
+
+    res = client.post("/api/orders/checkout", json={**base, "payment_method": "cod"}, headers=buyer)
+    assert res.status_code == 201, res.get_json()
+    order = res.get_json()["orders"][0]
+    assert order["total"] == 22.5 and order["payment"]["status"] == "pending" and order["status"] == "placed"
+    assert client.get(f"/api/products/{p['id']}").get_json()["product"]["stock"] == 3
+    assert client.get("/api/cart", headers=buyer).get_json()["cart"]["item_count"] == 0
+
+    oid = order["id"]
+    st = lambda s: client.patch(f"/api/seller/orders/{oid}/status", json={"status": s}, headers=seller)
+    assert st("delivered").status_code == 409                # can't skip steps
+    assert st("ready_for_pickup").status_code == 409         # delivery order
+    assert st("confirmed").status_code == 200
+    assert st("out_for_delivery").status_code == 200
+    done = st("delivered").get_json()["order"]
+    assert done["payment"]["status"] == "paid"
+    assert client.patch(f"/api/seller/orders/{oid}/status", json={"status": "delivered"}, headers=buyer).status_code == 403
+    assert client.get("/api/seller/stats", headers=seller).get_json()["revenue_collected"] == 22.5
+
+    # review only after delivery
+    assert client.post(f"/api/products/{p['id']}/reviews", json={"rating": 5, "comment": "great"}, headers=buyer).status_code == 201
+    assert client.get(f"/api/products/{p['id']}").get_json()["product"]["rating_avg"] == 5
+
+
+def test_pickup_cancel_restocks_and_isolation(client, seller, buyer, make_product):
+    p = make_product(stock=4, delivery_available=False)
+    client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 4}, headers=buyer)
+    assert client.post("/api/orders/checkout", json={"fulfillment": "delivery", "delivery_address": ADDRESS}, headers=buyer).status_code == 409
+    res = client.post("/api/orders/checkout", json={"fulfillment": "pickup", "phone": "5550001111"}, headers=buyer)
+    order = res.get_json()["orders"][0]
+    assert order["delivery_fee"] == 0 and order["pickup_address"] == "1 Main St"
+    assert client.get(f"/api/products/{p['id']}").get_json()["product"]["stock"] == 0
+
+    stranger = register(client, "buyer", email="x@t.com")
+    assert client.get(f"/api/orders/{order['id']}", headers=stranger).status_code == 404
+    assert client.post(f"/api/orders/{order['id']}/cancel", headers=stranger).status_code == 404
+    assert client.post(f"/api/orders/{order['id']}/cancel", headers=buyer).status_code == 200
+    assert client.get(f"/api/products/{p['id']}").get_json()["product"]["stock"] == 4
+
+
+def test_oversell_rolls_back(client, seller, buyer, make_product):
+    a, b = make_product(title="Item A", stock=5), make_product(title="Item B", stock=5)
+    for p in (a, b):
+        client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 3}, headers=buyer)
+    other = register(client, "buyer", email="o@t.com")
+    client.post("/api/cart/items", json={"product_id": b["id"], "quantity": 4}, headers=other)
+    assert client.post("/api/orders/checkout", json={"fulfillment": "pickup", "phone": "5550001111"}, headers=other).status_code == 201
+    res = client.post("/api/orders/checkout", json={"fulfillment": "pickup", "phone": "5550001111"}, headers=buyer)
+    assert res.status_code == 409
+    assert client.get(f"/api/products/{a['id']}").get_json()["product"]["stock"] == 5  # A restored
+
+
+# ---------------------------------------------------------------- migration
+def test_mongo_to_sql(app, client, seller, buyer, make_product):
+    p = make_product()
+    client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 1}, headers=buyer)
+    client.post("/api/orders/checkout", json={"fulfillment": "pickup", "phone": "5550001111"}, headers=buyer)
+    client.post("/api/cart/items", json={"product_id": p["id"], "quantity": 1}, headers=buyer)
+    engine = create_engine("sqlite://")
+    counts = migrate(app.extensions["mongo_db"], "", engine=engine)
+    assert counts["users"] == 2 and counts["products"] == 1 and counts["orders"] == 1
+    assert counts["order_items"] == 1 and counts["cart_items"] == 1
+    with engine.connect() as conn:
+        assert conn.execute(text("select total from orders")).scalar() == 10

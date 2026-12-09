@@ -3,10 +3,10 @@ import hmac
 import re
 import secrets
 
-from flask import Blueprint, current_app, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, make_response, request
 from pymongo.errors import DuplicateKeyError
 
-from ..auth import create_token, hash_password, login_required, login_throttle, verify_password
+from ..auth import clear_session_cookie, create_token, set_session_cookie, hash_password, login_required, login_throttle, verify_password
 from ..db import get_db
 from ..utils import ApiError, get_str, json_body, serialize, utcnow
 
@@ -14,13 +14,26 @@ bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ROLES = ("buyer", "admin")
+_DUMMY_HASH = hash_password("not-a-real-password")
 
 
 def _check_password_strength(password) -> str:
-    if not isinstance(password, str) or len(password) < 8 or len(password) > 128:
-        raise ApiError("Password must be 8-128 characters")
-    if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password):
-        raise ApiError("Password must contain at least one letter and one digit")
+    """Require 8-128 chars with an upper-case, lower-case, digit and special character."""
+    if not isinstance(password, str):
+        raise ApiError("Password is required")
+    problems = []
+    if not 8 <= len(password) <= 128:
+        problems.append("be 8-128 characters long")
+    if not re.search(r"[A-Z]", password):
+        problems.append("have an upper-case letter")
+    if not re.search(r"[a-z]", password):
+        problems.append("have a lower-case letter")
+    if not re.search(r"\d", password):
+        problems.append("have a number")
+    if not re.search(r"[^A-Za-z0-9\s]", password):
+        problems.append("have a special character (e.g. ! @ # $)")
+    if problems:
+        raise ApiError("Password must " + ", ".join(problems), details=problems)
     return password
 
 
@@ -37,7 +50,7 @@ def _address(data: dict) -> dict:
     }
 
 
-def _check_admin_pin(pin) -> None:
+def check_admin_pin(pin) -> None:
     """Raise unless ``pin`` matches the configured ADMIN_PIN (throttled per IP)."""
     key = f"pin|{request.remote_addr}"
     login_throttle.check(key)
@@ -105,7 +118,7 @@ def register():
     if role not in ROLES:
         raise ApiError("'role' must be 'buyer' or 'admin'")
     if role == "admin":
-        _check_admin_pin(data.get("admin_pin"))
+        check_admin_pin(data.get("admin_pin"))
 
     name = get_str(data, "name", max_len=100)
     email = get_str(data, "email", required=role == "buyer", max_len=254)
@@ -144,7 +157,9 @@ def register():
         user["_id"] = db.users.insert_one(user).inserted_id
     except DuplicateKeyError:
         raise ApiError("An account with this email or username already exists", 409)
-    return jsonify(token=create_token(user), user=serialize(user)), 201
+    token = create_token(user)
+    resp = make_response(jsonify(token=token, user=serialize(user)), 201)
+    return set_session_cookie(resp, token)
 
 
 @bp.post("/login")
@@ -160,11 +175,21 @@ def login():
     if PHONE_RE.match(phone):
         conditions.append({"phone": phone})
     user = get_db().users.find_one({"$or": conditions, "is_active": True})
-    if not user or not verify_password(user["password_hash"], str(data.get("password", ""))):
+    # Always run one hash check so response time doesn't reveal whether an account exists.
+    stored = user["password_hash"] if user else _DUMMY_HASH
+    ok = verify_password(stored, str(data.get("password", ""))[:128])
+    if not user or not ok:
         login_throttle.fail(key)
         raise ApiError("Invalid credentials", 401)
     login_throttle.reset(key)
-    return jsonify(token=create_token(user), user=serialize(user))
+    token = create_token(user)
+    return set_session_cookie(make_response(jsonify(token=token, user=serialize(user))), token)
+
+
+@bp.post("/logout")
+def logout():
+    """Clear the session cookie."""
+    return clear_session_cookie(make_response(jsonify(message="Logged out")))
 
 
 @bp.get("/me")

@@ -33,6 +33,20 @@ def create_token(user: dict) -> str:
     return jwt.encode(payload, current_app.config["SECRET_KEY"], algorithm="HS256")
 
 
+def set_session_cookie(resp, token: str):
+    """Attach the login token as an httpOnly cookie (JavaScript can never read it)."""
+    cfg = current_app.config
+    resp.set_cookie(cfg["SESSION_COOKIE"], token, max_age=cfg["JWT_EXPIRES_HOURS"] * 3600, httponly=True,
+                    secure=cfg["COOKIE_SECURE"], samesite="Lax", path="/")
+    return resp
+
+
+def clear_session_cookie(resp):
+    cfg = current_app.config
+    resp.delete_cookie(cfg["SESSION_COOKIE"], path="/", secure=cfg["COOKIE_SECURE"], httponly=True, samesite="Lax")
+    return resp
+
+
 def user_from_token(token: str) -> dict:
     """Return the active user a JWT belongs to, or raise a 401 ApiError."""
     try:
@@ -49,9 +63,10 @@ def user_from_token(token: str) -> dict:
 
 def _user_from_request() -> dict | None:
     header = request.headers.get("Authorization", "")
-    if not header.startswith("Bearer "):
-        return None
-    return user_from_token(header[7:])
+    if header.startswith("Bearer "):  # API clients / scripts
+        return user_from_token(header[7:])
+    cookie = request.cookies.get(current_app.config["SESSION_COOKIE"])  # the website (httpOnly cookie)
+    return user_from_token(cookie) if cookie else None
 
 
 def optional_user() -> dict | None:

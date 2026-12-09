@@ -6,6 +6,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 
 from ..apidocs import ERRORS, GROUPS
 from ..selftest import runner
+from .auth import check_admin_pin
 
 bp = Blueprint("meta", __name__)
 
@@ -46,8 +47,14 @@ function render(r) {
     ` <span class="muted">${c.ms} ms</span>${c.ok ? '' : `<br><span class="err">${c.error.replace(/</g, '&lt;')}</span>`}</li>`).join('');
 }
 async function run(method) {
+  const headers = {};
+  if (method === 'POST') {
+    const pin = prompt('Enter the admin PIN to re-run the tests');
+    if (!pin) return;
+    headers['X-Admin-Pin'] = pin;
+  }
   $('run').disabled = true; $('headline').textContent = 'Running API tests…'; $('status').className = '';
-  try { render(await (await fetch('/api/selftest', { method })).json()); }
+  try { render(await (await fetch('/api/selftest', { method, headers })).json()); }
   catch { $('status').className = 'degraded'; $('headline').textContent = 'Could not reach the API'; }
   $('run').disabled = false;
 }
@@ -107,10 +114,10 @@ def render_page(base: str) -> str:
 <h2 id="start">Getting started</h2>
 <ol><li>All bodies and responses are JSON; ids are 24-character hex strings; times are ISO-8601 UTC.</li>
 <li>Create an account (<code>POST /api/auth/register</code>) or log in (<code>POST /api/auth/login</code>) and keep the returned <code>token</code>.</li>
-<li>Send it on protected calls: <code>Authorization: Bearer &lt;token&gt;</code> (valid 24 h).</li>
+<li>Send it on protected calls: <code>Authorization: Bearer &lt;token&gt;</code> (valid 7 days). Browsers use an httpOnly cookie instead.</li>
 <li>Errors always look like <code>{{"error": "message"}}</code>. Click an endpoint below to expand it.</li></ol>
 <pre>TOKEN=$(curl -s -X POST '{_e(base)}/api/auth/login' -H 'Content-Type: application/json' \\
-  -d '{{"identifier":"ada@example.com","password":"Secret123"}}' | python -c "import sys,json;print(json.load(sys.stdin)['token'])")
+  -d '{{"identifier":"ada@example.com","password":"Secret#123"}}' | python -c "import sys,json;print(json.load(sys.stdin)['token'])")
 curl '{_e(base)}/api/auth/me' -H "Authorization: Bearer $TOKEN"</pre>
 <table><tr><th>Status</th><th>Meaning</th></tr>{errors}</table>
 {''.join(body)}
@@ -133,5 +140,6 @@ def selftest_get():
 
 @bp.post("/api/selftest")
 def selftest_run():
-    """Re-run the self-test suite (rate limited to once per 30 s)."""
+    """Re-run the self-test suite (needs the admin PIN; at most once per 30 s)."""
+    check_admin_pin(request.headers.get("X-Admin-Pin"))
     return jsonify(runner.get(current_app._get_current_object(), force=True))

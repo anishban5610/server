@@ -6,7 +6,8 @@ from werkzeug.exceptions import HTTPException
 from config import Config
 
 from .db import init_db
-from .realtime import sock
+from .realtime import bp as realtime_bp, sock
+from .security import init_security
 from .routes import auth, cart, meta, notifications, orders, products, seller
 from .utils import ApiError
 
@@ -23,11 +24,13 @@ def create_app(overrides: dict | None = None) -> Flask:
     app.config.update(overrides or {})
 
     CORS(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}})
+    init_security(app)
     init_db(app)
     sock.init_app(app)
 
     for module in (auth, products, cart, orders, seller, notifications, meta):
         app.register_blueprint(module.bp)
+    app.register_blueprint(realtime_bp)
 
     @app.get("/api/health")
     def health():

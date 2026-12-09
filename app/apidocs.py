@@ -19,31 +19,32 @@ GROUPS = [
              s="Result of the built-in API test suite. Runs the suite if there is no recent result (cached 10 min). "
                "Tests run against a throw-away database, never your real data.",
              ok='200 {"status": "active" | "degraded", "passed": 30, "failed": 0, "total": 30, "checks": [...]}'),
-        dict(m="POST", p="/api/selftest", auth="public", s="Re-run the suite now (at most once every 30 s; otherwise the cached result is returned).",
+        dict(m="POST", p="/api/selftest", auth="public", s="Re-run the suite now. Needs the admin PIN in an <code>X-Admin-Pin</code> header (403 otherwise); at most once every 30 s, otherwise the cached result is returned.",
              ok="200 same shape as GET"),
     ]),
-    ("Accounts", "Sign up, log in, profile. Tokens are JWTs valid for 24 h: send <code>Authorization: Bearer &lt;token&gt;</code>.", [
+    ("Accounts", "Sign up, log in, profile. Login sets an httpOnly <code>session</code> cookie (the website uses this) and also returns the JWT, valid 7 days, which scripts can send as <code>Authorization: Bearer &lt;token&gt;</code>.", [
         dict(m="POST", p="/api/auth/register", auth="public",
              s="Create an account. <b>buyer</b>: needs name, email, password (username optional; generated from the name if omitted). "
                "<b>admin</b>: needs name, username, password, admin_pin and an email and/or phone. Admins always belong to the one store.",
-             fields=[F("role", "buyer | admin", "default buyer"), F("name", "string", "required"), F("password", "string", "8-128 chars, a letter and a digit"),
+             fields=[F("role", "buyer | admin", "default buyer"), F("name", "string", "required"), F("password", "string", "8-128 chars with upper, lower, digit and special character"),
                      F("email", "string", "required for buyers; admin: email or phone"), F("phone", "string", "7-15 digits, optional +"),
                      F("username", "string", "3-30, starts with a letter; a-z 0-9 _ . ; required for admins"),
                      F("city", "string", "buyers, optional"), F("admin_pin", "string", "required when role=admin")],
-             ex={"role": "buyer", "name": "Ada Lovelace", "email": "ada@example.com", "password": "Secret123"},
+             ex={"role": "buyer", "name": "Ada Lovelace", "email": "ada@example.com", "password": "Secret#123"},
              ok='201 {"token": "...", "user": {...}}', err="400 validation · 403 wrong admin PIN · 409 email/username/phone already used · 429 too many PIN attempts"),
         dict(m="POST", p="/api/auth/login", auth="public", s="Log in with email, username <i>or</i> phone.",
              fields=[F("identifier", "string", "email, username or phone"), F("password", "string")],
-             ex={"identifier": "ada@example.com", "password": "Secret123"},
+             ex={"identifier": "ada@example.com", "password": "Secret#123"},
              ok='200 {"token": "...", "user": {...}}', err="401 invalid credentials · 429 after 8 failures in 15 min"),
         dict(m="GET", p="/api/auth/me", auth="any", s="The logged-in user's profile.", ok='200 {"user": {...}}'),
         dict(m="PATCH", p="/api/auth/me", auth="any", s="Update profile. Any of the fields below.",
              fields=[F("name", "string"), F("phone", "string", "must stay unique"), F("city", "string", "buyers only"),
                      F("default_address", "object | null", "full_name, phone, line1, line2?, city, state?, postal_code")],
              ex={"name": "Ada L.", "phone": "+919876543210"}, ok='200 {"user": {...}}', err="400 nothing to update · 409 phone in use"),
+        dict(m="POST", p="/api/auth/logout", auth="public", s="Clear the session cookie.", ok='200 {"message": "Logged out"}'),
         dict(m="POST", p="/api/auth/change-password", auth="any", s="Change password.",
-             fields=[F("current_password", "string"), F("new_password", "string", "8-128, letter + digit")],
-             ex={"current_password": "Secret123", "new_password": "Better456"}, ok='200 {"message": "Password updated"}', err="403 current password wrong"),
+             fields=[F("current_password", "string"), F("new_password", "string", "same rules as register")],
+             ex={"current_password": "Secret#123", "new_password": "Better#456"}, ok='200 {"message": "Password updated"}', err="403 current password wrong"),
     ]),
     ("Catalogue", "Public: no login needed.", [
         dict(m="GET", p="/api/products", auth="public", s="Search, filter and sort active products (paginated).",
@@ -113,10 +114,13 @@ GROUPS = [
         dict(m="POST", p="/api/notifications/read-all", auth="any", s="Mark all as read.", ok='200 {"message": "ok"}'),
     ]),
     ("Realtime", "WebSocket push for notifications.", [
+        dict(m="POST", p="/api/ws-ticket", auth="any",
+             s="Get a single-use ticket (valid 30 s) for the WebSocket. Browsers need this because the session cookie is httpOnly.",
+             ok='200 {"ticket": "...", "expires_in": 30}'),
         dict(m="WS", p="/api/ws", auth="any",
-             s="Open a WebSocket, then <b>immediately</b> send <code>{\"token\": \"&lt;JWT&gt;\"}</code>. The server replies <code>{\"type\": \"ready\"}</code> and then pushes "
+             s="Open a WebSocket, then <b>immediately</b> send <code>{\"ticket\": \"&lt;ticket&gt;\"}</code> (or <code>{\"token\": \"&lt;JWT&gt;\"}</code> for scripts). The server replies <code>{\"type\": \"ready\"}</code> and then pushes "
                "<code>{\"type\": \"notification\", \"notification\": {...}}</code>. Send the text <code>ping</code> about every 25 s (reply: <code>pong</code>). Invalid token: the socket is closed.",
-             ok="const ws = new WebSocket('wss://HOST/api/ws'); ws.onopen = () => ws.send(JSON.stringify({token}));"),
+             ok="const ws = new WebSocket('wss://HOST/api/ws'); ws.onopen = () => ws.send(JSON.stringify({ticket}));"),
     ]),
 ]
 

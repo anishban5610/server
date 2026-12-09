@@ -12,7 +12,9 @@ def app():
 
 @pytest.fixture()
 def client(app):
-    return app.test_client()
+    c = app.test_client(use_cookies=False)  # bearer-token client; cookies tested separately
+    c.environ_base["HTTP_ORIGIN"] = app.config["CORS_ORIGINS"][0]  # browsers always send Origin on writes
+    return c
 
 
 def email_user(email):
@@ -20,7 +22,7 @@ def email_user(email):
 
 
 def register(client, role="buyer", email=None, **extra):
-    body = {"name": f"Test {role}", "email": email or f"{role}@t.com", "password": "Passw0rdX", "role": role, **extra}
+    body = {"name": f"Test {role}", "email": email or f"{role}@t.com", "password": "Passw0rd!X", "role": role, **extra}
     if role == "admin":
         body.setdefault("username", email_user(body["email"]))
         body.setdefault("admin_pin", "1234test")

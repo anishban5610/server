@@ -1,6 +1,6 @@
 """Seed demo data. Usage: ``python -m scripts.seed`` (uses MONGO_URI / MONGO_DB_NAME).
 
-Demo logins (password ``Password123``): ``buyer@example.com``,
+Demo logins (password ``Password#123``): ``buyer@example.com``,
 ``seller1@example.com`` and ``seller2@example.com`` (admins of Aternos).
 """
 from werkzeug.security import generate_password_hash
@@ -8,7 +8,7 @@ from werkzeug.security import generate_password_hash
 from app.db import ensure_indexes
 from app.utils import utcnow
 
-PASSWORD = "Password123"
+PASSWORD = "Password#123"
 
 
 def _img(slug: str) -> list[str]:

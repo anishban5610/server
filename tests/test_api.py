@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy import create_engine, text
 
 from migrations.mongo_to_sql import migrate
@@ -7,11 +8,11 @@ from .conftest import ADDRESS, register
 
 # ------------------------------------------------------------------ accounts
 def test_register_login_and_roles(client, buyer, seller):
-    assert client.post("/api/auth/register", json={"name": "x", "email": "buyer@t.com", "password": "Passw0rdX"}).status_code == 409
+    assert client.post("/api/auth/register", json={"name": "x", "email": "buyer@t.com", "password": "Passw0rd!X"}).status_code == 409
     assert client.post("/api/auth/register", json={"name": "x", "email": "a@b.co", "password": "short"}).status_code == 400
-    assert client.post("/api/auth/register", json={"name": "x", "email": "s@b.co", "password": "Passw0rdX", "role": "admin", "admin_pin": "1234test"}).status_code == 400  # no username
+    assert client.post("/api/auth/register", json={"name": "x", "email": "s@b.co", "password": "Passw0rd!X", "role": "admin", "admin_pin": "1234test"}).status_code == 400  # no username
     assert client.post("/api/auth/login", json={"email": "buyer@t.com", "password": "nope"}).status_code == 401
-    res = client.post("/api/auth/login", json={"email": "BUYER@t.com", "password": "Passw0rdX"})
+    res = client.post("/api/auth/login", json={"email": "BUYER@t.com", "password": "Passw0rd!X"})
     assert res.status_code == 200 and "password_hash" not in res.get_data(as_text=True)
     assert client.get("/api/auth/me").status_code == 401
     assert client.get("/api/seller/products", headers=buyer).status_code == 403
@@ -21,7 +22,7 @@ def test_register_login_and_roles(client, buyer, seller):
 def test_login_throttle(client, buyer):
     for _ in range(8):
         client.post("/api/auth/login", json={"email": "buyer@t.com", "password": "bad"})
-    assert client.post("/api/auth/login", json={"email": "buyer@t.com", "password": "Passw0rdX"}).status_code == 429
+    assert client.post("/api/auth/login", json={"email": "buyer@t.com", "password": "Passw0rd!X"}).status_code == 429
 
 
 # ------------------------------------------------------------- catalogue
@@ -142,24 +143,24 @@ def test_mongo_to_sql(app, client, seller, buyer, make_product):
 
 
 def test_admin_signup_requires_pin(client):
-    base = {"name": "x", "email": "a@b.co", "password": "Passw0rdX", "role": "admin", "username": "boss"}
+    base = {"name": "x", "email": "a@b.co", "password": "Passw0rd!X", "role": "admin", "username": "boss"}
     assert client.post("/api/auth/register", json=base).status_code == 403
     assert client.post("/api/auth/register", json={**base, "admin_pin": "wrong"}).status_code == 403
     assert client.post("/api/auth/register", json={**base, "admin_pin": "1234test"}).status_code == 201
 
 
 def test_usernames_and_login_identifiers(client):
-    r = client.post("/api/auth/register", json={"name": "Anish Banerjee", "email": "a@b.co", "password": "Passw0rdX"})
+    r = client.post("/api/auth/register", json={"name": "Anish Banerjee", "email": "a@b.co", "password": "Passw0rd!X"})
     buyer = r.get_json()["user"]
     assert buyer["username"].startswith("anish.banerjee")
-    pin = {"role": "admin", "admin_pin": "1234test", "password": "Passw0rdX", "name": "Boss"}
+    pin = {"role": "admin", "admin_pin": "1234test", "password": "Passw0rd!X", "name": "Boss"}
     assert client.post("/api/auth/register", json={**pin, "username": "boss"}).status_code == 400  # no email/phone
     ok = client.post("/api/auth/register", json={**pin, "username": "boss", "phone": "+91 98383-80993"})
     assert ok.status_code == 201 and "email" not in ok.get_json()["user"]
     assert client.post("/api/auth/register", json={**pin, "username": "boss", "email": "x@y.co"}).status_code == 409
     for ident in ("boss", "BOSS", "+919838380993"):
-        assert client.post("/api/auth/login", json={"identifier": ident, "password": "Passw0rdX"}).status_code == 200
-    assert client.post("/api/auth/login", json={"identifier": buyer["username"], "password": "Passw0rdX"}).status_code == 200
+        assert client.post("/api/auth/login", json={"identifier": ident, "password": "Passw0rd!X"}).status_code == 200
+    assert client.post("/api/auth/login", json={"identifier": buyer["username"], "password": "Passw0rd!X"}).status_code == 200
     # second email-less admin must not collide with the first
     assert client.post("/api/auth/register", json={**pin, "username": "boss2", "phone": "9000000001"}).status_code == 201
 
@@ -253,8 +254,61 @@ def test_every_route_is_documented(app):
 def test_docs_page_and_selftest(client):
     page = client.get("/")
     assert page.status_code == 200 and b"/api/auth/register" in page.data and b"API active" in page.data
-    report = client.post("/api/selftest").get_json()
+    assert client.post("/api/selftest").status_code == 403  # PIN required
+    assert client.post("/api/selftest", headers={"X-Admin-Pin": "wrong"}).status_code == 403
+    report = client.post("/api/selftest", headers={"X-Admin-Pin": "1234test"}).get_json()
     failed = [c for c in report["checks"] if not c["ok"]]
     assert not failed, failed
     assert report["status"] == "active" and report["total"] >= 25
     assert client.get("/api/selftest").get_json()["cached"] is True
+
+
+def test_password_policy(client):
+    base = {"name": "x", "email": "p@t.com"}
+    bad = ["Sh0rt!a", "alllower1!", "ALLUPPER1!", "NoDigits!!a", "NoSpecial1a", "has space only 1"]
+    for pw in bad:
+        r = client.post("/api/auth/register", json={**base, "password": pw})
+        assert r.status_code == 400 and r.get_json()["error"].startswith("Password must"), pw
+    assert client.post("/api/auth/register", json={**base, "password": "Good#Pass1"}).status_code == 201
+    h = client.post("/api/auth/login", json={"identifier": "p@t.com", "password": "Good#Pass1"}).get_json()["token"]
+    r = client.post("/api/auth/change-password", json={"current_password": "Good#Pass1", "new_password": "weakpass1"},
+                    headers={"Authorization": "Bearer " + h})
+    assert r.status_code == 400
+
+
+def test_security_headers(client):
+    r = client.get("/api/health")
+    assert r.headers["X-Content-Type-Options"] == "nosniff" and r.headers["X-Frame-Options"] == "DENY"
+    assert "default-src 'none'" in r.headers["Content-Security-Policy"] and r.headers["Cache-Control"] == "no-store"
+    assert "frame-ancestors 'none'" in client.get("/").headers["Content-Security-Policy"]
+
+
+def test_rate_limit_and_signup_limit(app):
+    app.config["RATE_LIMIT_ENABLED"] = True
+    c = app.test_client(use_cookies=False)
+    codes = [c.post("/api/auth/register", json={"name": "x", "email": f"u{i}@t.com", "password": "Good#Pass1"}).status_code
+             for i in range(12)]
+    assert codes[:10] == [201] * 10 and codes[10:] == [429, 429]
+    assert c.get("/api/health").status_code == 200  # other routes unaffected by the signup limit
+
+
+
+def test_cookie_session_ticket_and_csrf(app):
+    c = app.test_client()
+    origin = {"Origin": app.config["CORS_ORIGINS"][0]}
+    body = {"name": "x", "email": "c@t.com", "password": "Good#Pass1"}
+    r = c.post("/api/auth/register", json=body)
+    cookie = r.headers["Set-Cookie"]
+    assert "session=" in cookie and "HttpOnly" in cookie and "SameSite=Lax" in cookie and f"Max-Age={app.config['JWT_EXPIRES_HOURS'] * 3600}" in cookie
+    assert c.get("/api/auth/me").status_code == 200  # cookie alone authenticates
+    assert c.patch("/api/auth/me", json={"name": "y"}).status_code == 403  # cookie write without Origin
+    assert c.patch("/api/auth/me", json={"name": "y"}, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert c.patch("/api/auth/me", json={"name": "y"}, headers=origin).status_code == 200
+    t = c.post("/api/ws-ticket", headers=origin).get_json()["ticket"]
+    from app.realtime import _user_from_ticket
+    with app.app_context():
+        assert _user_from_ticket(t)["email"] == "c@t.com"
+        with pytest.raises(Exception):
+            _user_from_ticket(t)  # single use
+    assert c.post("/api/auth/logout", headers=origin).status_code == 200
+    assert c.get("/api/auth/me").status_code == 401

@@ -32,7 +32,7 @@ python run.py
 #   set USE_MOCK_DB=true and SEED_ON_START=true in .env (needs: pip install -r requirements-dev.txt)
 python run.py
 ```
-API runs on <http://localhost:5000>. Demo accounts (password `Password123`): `buyer@example.com`, `seller1@example.com`, `seller2@example.com`.
+API runs on <http://localhost:5000>. Demo accounts (password `Password#123`): `buyer@example.com`, `seller1@example.com`, `seller2@example.com`.
 
 ### Tests
 ```powershell

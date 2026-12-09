@@ -17,7 +17,10 @@ class Config:
 
     APP_ENV = os.getenv("APP_ENV", "development")
     SECRET_KEY = os.getenv("SECRET_KEY", _DEV_KEY)
-    JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "24"))
+    JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "168"))  # one week
+    SESSION_COOKIE = "session"
+    # Cookie is HTTPS-only in production (browsers still accept it on http://localhost in dev).
+    COOKIE_SECURE = _bool("COOKIE_SECURE", os.getenv("APP_ENV", "development") == "production")
 
     # Secret PIN required to create an admin (seller) account. Empty disables admin sign-up.
     ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
@@ -35,6 +38,10 @@ class Config:
     SEED_ON_START = _bool("SEED_ON_START")
 
     CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
+
+    # Trust X-Forwarded-* from the hosting proxy (needed for per-IP limits on Render).
+    TRUST_PROXY = _bool("TRUST_PROXY", os.getenv("APP_ENV", "development") == "production")
+    RATE_LIMIT_ENABLED = _bool("RATE_LIMIT_ENABLED", True)
 
     MAX_CONTENT_LENGTH = 1 * 1024 * 1024  # 1 MB request bodies
     JSON_SORT_KEYS = False

@@ -46,7 +46,7 @@ def _store(c, x):
 
 @check("Accounts", "A buyer can register (username is generated)")
 def _reg_buyer(c, x):
-    body = _ok(c.post("/api/auth/register", json={"name": "Self Test", "email": "buyer@selftest.local", "password": "SelfTest123"}), 201)
+    body = _ok(c.post("/api/auth/register", json={"name": "Self Test", "email": "buyer@selftest.local", "password": "SelfTest#123"}), 201)
     assert body["user"]["username"], "no username generated"
     x["buyer"] = _auth(body["token"])
     x["buyer_user"] = body["user"]
@@ -54,13 +54,13 @@ def _reg_buyer(c, x):
 
 @check("Accounts", "Duplicate email and weak password are rejected")
 def _reg_bad(c, x):
-    _ok(c.post("/api/auth/register", json={"name": "Dup", "email": "buyer@selftest.local", "password": "SelfTest123"}), 409)
+    _ok(c.post("/api/auth/register", json={"name": "Dup", "email": "buyer@selftest.local", "password": "SelfTest#123"}), 409)
     _ok(c.post("/api/auth/register", json={"name": "Weak", "email": "weak@selftest.local", "password": "short"}), 400)
 
 
 @check("Accounts", "Admin sign-up needs the right PIN")
 def _reg_admin(c, x):
-    base = {"role": "admin", "name": "Self Admin", "username": "selfadmin", "phone": "9000000099", "password": "SelfTest123"}
+    base = {"role": "admin", "name": "Self Admin", "username": "selfadmin", "phone": "9000000099", "password": "SelfTest#123"}
     _ok(c.post("/api/auth/register", json={**base, "admin_pin": "wrong"}), 403)
     body = _ok(c.post("/api/auth/register", json={**base, "admin_pin": PIN}), 201)
     x["admin"] = _auth(body["token"])
@@ -81,7 +81,7 @@ def _reg_admin(c, x):
 @check("Accounts", "Login works with email, username and phone")
 def _login(c, x):
     for ident in ("buyer@selftest.local", x["buyer_user"]["username"], "selfadmin", "9000000099"):
-        assert "token" in _ok(c.post("/api/auth/login", json={"identifier": ident, "password": "SelfTest123"}))
+        assert "token" in _ok(c.post("/api/auth/login", json={"identifier": ident, "password": "SelfTest#123"}))
 
 
 @check("Accounts", "Wrong password is refused (401)")
@@ -252,9 +252,10 @@ def run_suite(main_app) -> dict:
     app = None
     ctx: dict = {}
     try:
-        app = create_app({"MONGO_DB_NAME": test_db, "ADMIN_PIN": PIN, "SEED_ON_START": False})
+        app = create_app({"MONGO_DB_NAME": test_db, "ADMIN_PIN": PIN, "SEED_ON_START": False, "RATE_LIMIT_ENABLED": False})
         app.extensions["mongo_db"].client.drop_database(test_db)
-        with app.app_context(), app.test_client() as client:
+        with app.app_context(), app.test_client(use_cookies=False) as client:
+            client.environ_base["HTTP_ORIGIN"] = app.config["CORS_ORIGINS"][0]  # as a browser would
             for group, name, fn in CHECKS:
                 record(group, name, lambda fn=fn: fn(client, ctx))
     except Exception as exc:  # noqa: BLE001 - e.g. the test database could not be created
